@@ -1,0 +1,100 @@
+name: Prepare release
+
+# Dispatch with a version: bumps package.json, rolls the CHANGELOG
+# [Unreleased] section into that version, and opens the release PR.
+# tag-release.yml tags the merge commit.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, without the v prefix (e.g. 1.5.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Open release PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like 1.5.0, got '$VERSION'"
+            exit 1
+          fi
+
+      # App token so the PR gets CI runs (GITHUB_TOKEN-created PRs do not).
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v5
+        with:
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check the version is new
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::tag v${VERSION} already exists"
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "refs/heads/chore/release-${VERSION}" >/dev/null; then
+            echo "::error::branch chore/release-${VERSION} already exists"
+            exit 1
+          fi
+
+      - name: Bump package.json and roll the changelog
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          npm pkg set "version=${VERSION}"
+          node <<'EOF'
+          const fs = require('fs');
+          const version = process.env.VERSION;
+          const date = new Date().toISOString().slice(0, 10);
+          const src = fs.readFileSync('CHANGELOG.md', 'utf8');
+          const marker = '## [Unreleased]';
+          const start = src.indexOf(marker);
+          if (start === -1) throw new Error('CHANGELOG.md has no [Unreleased] section');
+          const bodyStart = start + marker.length;
+          const next = src.indexOf('\n## [', bodyStart);
+          const body = src.slice(bodyStart, next === -1 ? src.length : next).trim();
+          if (!body) throw new Error('[Unreleased] is empty: write the release notes there first');
+          const out =
+            src.slice(0, start) +
+            `${marker}\n\n## [${version}] - ${date}\n\n${body}\n` +
+            (next === -1 ? '' : src.slice(next));
+          fs.writeFileSync('CHANGELOG.md', out);
+          EOF
+
+      - name: Open the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "chore/release-${VERSION}"
+          git add package.json CHANGELOG.md
+          git commit -m "chore(release): ${VERSION}"
+          git push origin "chore/release-${VERSION}"
+          gh pr create \
+            --base main \
+            --head "chore/release-${VERSION}" \
+            --title "chore(release): ${VERSION}" \
+            --assignee poysama \
+            --body "Bumps \`package.json\` to ${VERSION} and rolls the CHANGELOG \`[Unreleased]\` section into \`[${VERSION}]\`. Merging tags \`v${VERSION}\`, which publishes the image."
