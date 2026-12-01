@@ -148,14 +148,15 @@ Compatibility rules:
 
 1. Land behavioral changes on `main` via PR. CI typechecks and smoke-builds the
    image (no push).
-2. Open a release PR that bumps `version` in `package.json` (SemVer: patch for
-   bugfix, minor for feature, major for a breaking wire change) and adds a
-   `CHANGELOG.md` entry with a "Notes for consumers" block.
-3. After it merges, tag and push:
-   ```sh
-   git checkout main && git pull
-   git tag vX.Y.Z && git push origin vX.Y.Z
-   ```
+2. Write the release notes (with a "Notes for consumers" block) under
+   `## [Unreleased]` in `CHANGELOG.md`, then run the
+   [Prepare release workflow](./.github/workflows/prepare-release.yml) with the
+   SemVer version (patch for bugfix, minor for feature, major for a breaking
+   wire change). It bumps `package.json`, rolls `[Unreleased]` into that
+   version, and opens the release PR.
+3. Merging that PR runs the
+   [Tag release workflow](./.github/workflows/tag-release.yml), which pushes
+   `vX.Y.Z` on the merge commit. Maintainers can still tag by hand.
 4. The [Release workflow](./.github/workflows/release.yml) builds a multi-arch
    image and pushes `:vX.Y.Z` (and `:latest`) to GHCR.
 5. Each consumer bumps its image reference (the AWS `SUBSCRIBER_FANOUT_IMAGE`
