@@ -8,9 +8,11 @@ When you release a new version, append a section here and bump `version` in `pac
 
 ## [Unreleased]
 
-Change streams are now opened per collection instead of per query subscription, cutting the server-side oplog scanning that dominated slow-op time under heavy writes. Sends are scheduled per POST against a memory budget sized from the heap, so slow or hung clients no longer hold up fast ones or exhaust memory.
+Sends are scheduled per POST against a memory budget sized from the heap, so slow or hung clients no longer hold up fast ones or exhaust memory.
 
 ### Changed
+- **Mongoose 8 (`^8.24.11`)**, which brings the MongoDB Node driver 6.20. The service now supports MongoDB 8.0 servers, and still runs on 7.0.
+- **An expired resume token is also recognised by error code 286** (`ChangeStreamHistoryLost`), not only by message text, on both shared and dedicated streams.
 - **Matching** runs in process where it agrees exactly with MongoDB, else on a dedicated server-side stream. `ObjectId` / `Date` operands and `$elemMatch` paths now match, so a subscription may get more events than under 1.2.x, or fewer with `$ne` / `$nin`. A `Long` or `Decimal128` value with no exact double fails closed under range operators and negations: it does not match them in process, even where MongoDB would. Changes are matched in 5ms slices shared by all collections, and a change's message to each subscription is queued as soon as that subscription matches, so a change with many subscriptions does not hold up sending. A collection with over 1000 changes, or about 20s of matching, waiting to be matched stops reading until it catches up, with a `warn`.
 - **Sending** is scheduled per POST (a whole message or one chunk). Healthy connections take turns on 64 send slots; new and slow ones share at most 16 while a healthy one waits, and slow ones take the last 8 free slots only while they hold fewer than 4. An attempt that runs well past the connection's usual time is cut: a chunk is resent on a later turn, and a whole message keeps running without its slot, delivered once if it is answered, while the connection's next message waits for it (up to 20 per slot and 32 MB; past that it is resent). Its time counts from a connected socket, so DNS, TCP and TLS setup never cause a cut; a send with no connection after 3s is retried, and the 5s send timeout runs from connect. Gateway hostnames are resolved through a 30s in-process cache. One message body is built per change and projection and shared by its subscribers; messages are byte-identical to 1.2.x.
 - **Slow clients are disconnected** with `DeleteConnection` when what only they hold has stayed over 60s of sending for 10s, when their oldest message has spent 60s sending (connecting, in flight or waiting to be retried), when a send times out 5s after connecting, or, while deliveries hold more than the memory budget, when they have been slow for 10s, or at once while a message has waited 1s for memory. Slow means a POST latency over 1s and over twice that of the fastest tenth of recently active connections (the 10th fastest past 100), on its recent POSTs and its latest one alike. A connection that keeps up is never disconnected for the budget. A disconnected client is sent nothing more; it leaves its subscriptions once the gateway confirms the close, or after 2h, across restarts. A collection stops reading when the change it reads would take the heap deliveries hold past 1.25 times the budget, and reads it again once they drain below its resume line; one that has waited 10s resumes first. When disconnecting is not enough, the stream holding the most heap also pauses, provided it holds at least an eighth of the budget and its largest change. Each pause `warn` estimates how long it will last ("P about Ns"). Message bodies are built while they fit the budget, in the order they asked, so a change waiting for room holds up only its own collection's matching.
@@ -23,8 +25,12 @@ Change streams are now opened per collection instead of per query subscription, 
 - **A subscriber joining an existing subscription** gets the changes from a second before it joined, as a new subscription already did, ahead of any later change. When part of them was already trimmed or evicted for memory, it is disconnected so it refetches, 10 at once and then one a second, across restarts.
 - **Shutdown on `SIGTERM` finishes within 8s**; changes still being sent are redelivered after the restart. Keep the stop timeout at 10s or more.
 
-### Security
-- Bump mongoose to 7.8.13 and ip-address to 10.7.6; remove unused zod.
+### Fixed
+- **A dedicated stream whose resume token expired now restarts from the current time.** It used to restart from the subscription's `updatedAt`, which can be older than the oplog too, so it got the same error back and retried every second without going live.
+- **A dedicated stream whose resume token expired now restarts even if clearing the stored token fails.** It used to stay closed until the service restarted.
+
+### Added
+- **Tests against MongoDB 7.0 and 8.0**: CI runs the suite on both. New tests cover resume across a primary step-down, the `startAtOperationTime` start, a resume token the server can no longer find, and `insertMany` events delivered once each, in order, live and on replay.
 
 ### Notes for consumers
 - **Wire protocol**: unchanged.
@@ -35,6 +41,29 @@ Change streams are now opened per collection instead of per query subscription, 
 - **Pool**: 100 connections by default (was 2); set `MONGODB_MAX_POOL_SIZE` above the number of open change streams.
 - **Joining**: a subscriber added to an existing subscription is replayed changes from 1s before its `createdAt`, out of a per-collection buffer capped at 500 events and 30s that counts toward the budget and is evicted first, from the collection whose buffer holds the most. A subscriber whose replay was trimmed by age or count, or evicted for memory, before it started is disconnected, 10 at once and then one a second; the close is recorded first, so a restart still makes it.
 - **Rollback** to 1.2.x replays events from each subscription's last subscribe or join, at most 2h back (API Gateway's connection limit), because the ping no longer writes the subscription; clients dedupe by `_id`. 1.2.x ignores `subscriberFanoutCloses`, so a connection still waiting for its close stays subscribed until the gateway drops it, and it ignores `subscriberFanoutTombstones`, so it only loses that filtering.
+
+## [1.3.0] - 2026-11-27
+
+Change streams are now opened per collection instead of per query subscription, cutting the server-side oplog scanning that dominated slow-op time under heavy writes.
+
+### Changed
+- **One change stream per collection.** Every subscription on a collection shares a single stream; it opens with the first subscription and closes with the last. Startup and close are logged at `info` with the collection name and subscription count.
+- **Filters and projections run in process.** Each subscription's `query` and `fields` are evaluated against the change event with `mingo` instead of a per-stream `$match` / `$project` pipeline. Only an allowlist of operators (`$eq`, `$ne`, `$gt`/`$gte`/`$lt`/`$lte` on numbers and Dates, `$in`, `$nin`, `$exists`, `$size`, `$all`, `$elemMatch`, `$not`, `$mod`, `$and`/`$or`/`$nor`) is evaluated in process. Any other operator, and any operand where `mingo` and Mongo disagree (`null` under a dotted path, embedded-document equality, an array inside `$in`/`$nin`, `Long`/`Decimal128`/`Binary` values), falls back to a dedicated stream built the old way, logged at `warn`. So does a query `mingo` cannot compile.
+- **Query paths inside `$elemMatch` and embedded documents are no longer prefixed**, and `ObjectId` / `Date` operands are kept intact. Before, an `ObjectId` operand on any field other than `_id` was serialised as an empty document, so a filter such as `{ userId: ObjectId }` or `{ sessionId: { $in: [ObjectId] } }` never matched a live change. Those subscriptions now deliver.
+- **`lastChange` is no longer written** on `querySubscriptions` per event (dedicated streams still write it, since they resume from it), and `subscribers` is only written back when the list actually shrinks. The field stays in the schema.
+
+### Added
+- **`subscriberFanoutCursors` collection** holding one resume token per collection, flushed at most every 5 seconds and on shutdown. Restarts resume from it; an expired token is cleared and the stream reopens live. A dropped or renamed collection reopens its stream after the invalidate event. `SIGTERM`/`SIGINT` now stop the service cleanly so the flush on shutdown runs.
+- **Join-while-live replay**: a subscription added to an already-open stream receives the last 30 seconds (up to 500 events) of matching changes from its `updatedAt` on.
+- **Dependency `mingo` (`^7.2.7`)**, MIT, no transitive deps.
+- **Tests**: `pnpm test` runs unit and `mongodb-memory-server` integration tests; CI runs them after Typecheck.
+
+### Security
+- Bump mongoose to 7.8.13 and ip-address to 10.7.6; remove unused zod.
+
+### Notes for consumers
+- **Wire protocol**: unchanged.
+- **Database**: the service now reads and writes `subscriberFanoutCursors`; the task's Mongo user needs write access to it.
 
 ## [1.2.2] - 2026-10-27
 

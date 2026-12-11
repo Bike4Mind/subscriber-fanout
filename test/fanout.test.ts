@@ -991,6 +991,30 @@ describe('SubscriberFanout', () => {
     assert.equal(r.updates('c1').length, 0);
   });
 
+  it('reopens an expired dedicated stream even when clearing its resume token fails', async t => {
+    const { name, db } = freshDb();
+    const r = recorder();
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'log', () => {});
+    const id = await insertSubscription(db, {
+      collectionName: 'expiring',
+      query: { tag: 'yes', $comment: 'dedicated' },
+      connectionIds: ['c1'],
+    });
+    const instance = await startFanout(name, r.send, { disconnect: async () => new Promise(() => {}) });
+    const dedicated = (): mongoose.mongo.ChangeStream | undefined =>
+      Reflect.get((Reflect.get(instance, 'dedicatedStreams') as Map<string, CollectionStream>).get(id)!, 'stream');
+    const original = dedicated();
+    assert.ok(original);
+    const clear = t.mock.method(QuerySubscription, 'updateOne', () => Promise.reject(new Error('write failed')));
+
+    original.emit('error', new Error('resume point may no longer be in the oplog'));
+    await waitFor(() => dedicated() !== undefined && dedicated() !== original, 'dedicated stream to reopen');
+    assert.ok(clear.mock.callCount() >= 1);
+    clear.mock.restore();
+  });
+
   it('redelivers changes whose sends were in flight at shutdown after a restart', async t => {
     const { name, db } = freshDb();
     t.mock.method(console, 'warn', () => {});

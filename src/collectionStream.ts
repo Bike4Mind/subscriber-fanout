@@ -139,8 +139,10 @@ export function reopenDelay(retries: number, baseMs = REOPEN_DELAY_MS, maxMs = M
   return Math.min(baseMs * 2 ** (retries - 1), maxMs);
 }
 
-export function isResumeExpiredError(error: { message?: string }) {
+// 286 is ChangeStreamHistoryLost. Matching the code as well as the text keeps working if the wording changes.
+export function isResumeExpiredError(error: { message?: string; code?: unknown }) {
   return (
+    error.code === 286 ||
     error.message?.includes('Resume of change stream was not possible') ||
     error.message?.includes('resume point may no longer be in the oplog') ||
     error.message?.includes('the resume token was not found')

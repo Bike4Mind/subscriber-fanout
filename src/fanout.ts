@@ -357,7 +357,7 @@ export class SubscriberFanout {
   // before the load, so a change made during it is not missed. Startup, an invalidate and a lost resume
   // position all take this path.
   private async resync(startup = false, onLoaded?: (loaded: number) => void) {
-    const operationTime = (await mongoose.connection.db.command({ ping: 1 })).operationTime;
+    const operationTime = (await mongoose.connection.db!.command({ ping: 1 })).operationTime;
     const loaded = new Set<string>();
     // Plain documents, like the ones built from change events, so a subscriber's fields are only what is stored.
     for await (const document of QuerySubscription.find().lean().cursor()) {
