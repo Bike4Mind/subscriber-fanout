@@ -85,6 +85,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           VERSION: ${{ inputs.version }}
+          ASSIGNEE: ${{ github.actor }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -96,5 +97,5 @@ jobs:
             --base main \
             --head "chore/release-${VERSION}" \
             --title "chore(release): ${VERSION}" \
-            --assignee poysama \
+            --assignee "$ASSIGNEE" \
             --body "Bumps \`package.json\` to ${VERSION} and rolls the CHANGELOG \`[Unreleased]\` section into \`[${VERSION}]\`. Merging tags \`v${VERSION}\`, which publishes the image."
