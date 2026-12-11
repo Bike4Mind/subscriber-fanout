@@ -883,7 +883,12 @@ describe('SubscriberFanout', () => {
       'the foreign entry to be pulled',
       5000
     );
-    assert.equal(await db.collection('subscriberFanoutTombstones').countDocuments({ connectionId: 'X' }), 1);
+    // The tombstone and the pull are written concurrently, so the pull landing says nothing about the tombstone.
+    await waitFor(
+      async () => (await db.collection('subscriberFanoutTombstones').countDocuments({ connectionId: 'X' })) === 1,
+      'the tombstone',
+      5000
+    );
   });
 
   it('holds a send whose connection never completes as a gateway fault, and keeps the connection', async t => {
