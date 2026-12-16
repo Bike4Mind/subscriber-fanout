@@ -4,7 +4,7 @@ All notable changes to this image will be documented here.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this image follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-When you release a new version, append a section here and bump `version` in `package.json` before tagging. Consumers read this file to decide whether the new version is safe to roll.
+To release, write your notes under the Unreleased heading below and run the Prepare release workflow (see README, Releasing a new version). Consumers read this file to decide whether the new version is safe to roll.
 
 ## [Unreleased]
 

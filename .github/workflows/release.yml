@@ -20,6 +20,13 @@ jobs:
     name: Build + push image
     runs-on: ubuntu-latest
     steps:
+      # A dispatch on a branch publishes :latest with no version tag.
+      - name: Require a tag ref
+        if: github.ref_type != 'tag'
+        run: |
+          echo "::error::run this workflow on a v* tag (Use workflow from: Tags), not a branch"
+          exit 1
+
       - uses: actions/checkout@v5
 
       # Docker refs must be lowercase; github.repository_owner may not be.
