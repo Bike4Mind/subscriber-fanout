@@ -19,6 +19,7 @@ jobs:
   prepare:
     name: Open release PR
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - name: Validate version
         env:
@@ -35,6 +36,8 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
       - uses: actions/checkout@v5
         with:

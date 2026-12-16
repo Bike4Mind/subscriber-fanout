@@ -20,6 +20,7 @@ jobs:
   tag:
     name: Create tag
     runs-on: ubuntu-latest
+    environment: release
     steps:
       # The tag ruleset only admits the app, and a tag pushed by GITHUB_TOKEN
       # would not start release.yml.
@@ -28,6 +29,7 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
 
       - uses: actions/checkout@v5
         with:
