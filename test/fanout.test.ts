@@ -1018,6 +1018,12 @@ describe('SubscriberFanout', () => {
     await waitFor(() => dedicated() !== undefined && dedicated() !== original, 'dedicated stream to reopen');
     assert.ok(clear.mock.callCount() >= 1);
     clear.mock.restore();
+    await db.collection('querySubscriptions').updateOne({ _id: new ObjectId(id) }, { $push: { subscribers: subscriber('c2') } as never });
+    await waitFor(() => instance.subscribers.get(id)?.map(s => s.connectionId).join() === 'c2', 'the new subscriber');
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    await db.collection('expiring').insertOne({ tag: 'yes' });
+    await waitFor(() => r.updates('c2').length === 1, 'delivery after reopen');
   });
 
   it('redelivers changes whose sends were in flight at shutdown after a restart', async t => {
