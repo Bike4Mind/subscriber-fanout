@@ -8,6 +8,8 @@ When you release a new version, append a section here and bump `version` in `pac
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-01
+
 ### Changed
 - **Mongoose 8 (`^8.24.11`)**, which brings the MongoDB Node driver 6.20. The service now supports MongoDB 8.0 servers, and still runs on 7.0.
 - **An expired resume token is also recognised by error code 286** (`ChangeStreamHistoryLost`), not only by message text, on both shared and dedicated streams.
