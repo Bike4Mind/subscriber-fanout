@@ -175,6 +175,12 @@ Build the Docker image (all deps are public, so no registry auth is needed):
 docker build -t ghcr.io/bike4mind/subscriber-fanout:local .
 ```
 
+Check the image end to end against MongoDB 7.0 and 8.0 replica sets and a stub gateway (needs only docker; `IMAGE=<ref>` tests an existing image instead of building one):
+
+```sh
+test/docker/scenarios.sh
+```
+
 ## Repo conventions
 
 - Node 24, pnpm 10.34.1 (pinned via `packageManager` + Dockerfile).
