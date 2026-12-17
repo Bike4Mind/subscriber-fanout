@@ -2,10 +2,9 @@ import { after, before, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { ChangeEvent, CollectionStream, Registration, isResumeExpiredError } from '../src/collectionStream.js';
+import { ChangeEvent, CollectionStream, DeliverFn, Registration, isResumeExpiredError } from '../src/collectionStream.js';
 import { FanoutCursor } from '../src/fanoutCursor.js';
 import { buildSubscriptionFilter } from '../src/matcher.js';
-import { IQuerySubscriptionDocument } from '../src/querySubscription.js';
 
 // Resume behaviour against real servers: a three-node set so the primary can
 // step down, and a token taken from a set that is gone before it starts.
@@ -28,8 +27,7 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, what: string
 }
 
 function registration(updatedAt = new Date()): Registration {
-  const subscription = { updatedAt, query: {}, fields: {} } as unknown as IQuerySubscriptionDocument;
-  return { ...buildSubscriptionFilter({ query: {} }), subscription };
+  return { ...buildSubscriptionFilter({ query: {} }), updatedAt };
 }
 
 function collector() {
@@ -38,7 +36,12 @@ function collector() {
     delivered
       .filter(d => d.subscriptionId === subscriptionId)
       .map(d => String((d.change as { documentKey?: { _id: unknown } }).documentKey?._id));
-  return { delivered, ids, deliver: (subscriptionId: string, change: ChangeEvent) => delivered.push({ subscriptionId, change }) };
+  const deliver: DeliverFn = (subscriptionId, event, _projector, settled) => {
+    delivered.push({ subscriptionId, change: event.change });
+    settled();
+    return true;
+  };
+  return { delivered, ids, deliver };
 }
 
 const currentStream = (stream: CollectionStream) => Reflect.get(stream, 'stream') as mongoose.mongo.ChangeStream | undefined;
@@ -200,8 +203,8 @@ describe('CollectionStream resume', () => {
       const expected = Object.values(insertedIds).map(String);
       await waitFor(() => c.ids('live').length >= 5, 'live deliveries');
 
-      // register() replays synchronously.
       stream.register('late', registration(new Date(Date.now() - 1000)));
+      await waitFor(() => c.ids('late').length >= 5, 'replay deliveries');
       assert.deepEqual(c.ids('late'), expected);
 
       const sentinel = await insertSentinel(db, 'bulk', c, 'live');
